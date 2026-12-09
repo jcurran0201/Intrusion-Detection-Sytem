@@ -56,7 +56,7 @@ Each stage is a standalone module, so any step can be tested, swapped, or re-run
 
 **Why two F1 numbers, and why macro F1 is the one that matters here:** weighted F1 is dominated by the Benign majority class, so a high weighted F1 can look reassuring while hiding poor performance on rare attack types, exactly the classes a real IDS most needs to catch. Macro F1 weights every class equally regardless of size, so it's the more honest metric for judging performance on an imbalanced, multi-class detection problem. Model selection in this project is based on macro F1 for that reason.
 
-**Why Random Forest:** it matched more complex alternatives (XGBoost, MLP) on both metrics, which indicates the ceiling here is set by the data rather than model capacity — more model complexity wasn't going to buy much more accuracy, so the simpler, more interpretable model was the better choice.
+**Why Random Forest:** It matched more complex alternatives (XGBoost, MLP) on both metrics, which indicates the ceiling here is set by the data rather than model capacity. More model complexity wasn't going to produce much more accuracy, so the simpler, more interpretable model was the better choice.
 
 **Feature selection:** the top 20 features by mutual information include several engineered ratio features (`Fwd_Bwd_Bytes_Ratio`, `Init_Win_Ratio`, `Fwd_Bwd_Packet_Ratio`) ranking near the top, which validates the feature engineering approach. Port numbers and protocol type were deliberately never used as features. Flow statistics capture behavioral signatures without relying on values an attacker can easily spoof or vary.
 
