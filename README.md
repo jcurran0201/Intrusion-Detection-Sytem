@@ -30,16 +30,16 @@ assigns an attack class and an alert tier (HIGH / MEDIUM / LOW)
 FastAPI layer exposes prediction as an API
    │
    ▼
-Elasticsearch + Kibana — alerts are automatically ingested into an ids-alerts*
+Elasticsearch + Kibana: Alerts are automatically ingested into an ids-alerts*
 index on every prediction and visualized on a dashboard (alert tier breakdown,
 attack class distribution, attack score over time, HIGH-tier alert table)
 ```
 
 Each stage is a standalone module, so any step can be tested, swapped, or re-run independently of the others.
 
-**Why two packet libraries?** `pyshark` and `cicflowmeter` do different jobs and aren't interchangeable. `pyshark` is used only in `pcap_handler.py` to *validate* an uploaded file — confirming it's a real, non-empty, parseable capture before anything else touches it. `cicflowmeter` is used only in `feature_extraction.py` to *extract* flow-level statistics (packet counts, byte counts, IAT, flag counts, etc.) — the actual features the model was trained on. `pyshark` never sees or produces the model's features; `cicflowmeter` never validates the raw file. Splitting these responsibilities means a malformed upload fails fast with a clear error, rather than surfacing as a confusing failure deeper in feature extraction.
+**Why two packet libraries?** `pyshark` and `cicflowmeter` do different jobs and aren't interchangeable. `pyshark` is used only in `pcap_handler.py` to *validate* an uploaded file, confirming it's a real, non-empty, parseable capture before anything else touches it. `cicflowmeter` is used only in `feature_extraction.py` to *extract* flow-level statistics (packet counts, byte counts, IAT, flag counts, etc.) the actual features the model was trained on. `pyshark` never sees or produces the model's features. `cicflowmeter` never validates the raw file. Splitting these responsibilities means a malformed upload fails fast with a clear error, rather than surfacing as a confusing failure deeper in feature extraction.
 
-**Engineering note — async/blocking I/O conflict:** PCAP validation (`pyshark`) and flow extraction both perform blocking I/O. Since the FastAPI `/predict` route is `async def`, calling these directly conflicts with the framework's own event loop — `pyshark` attempts to start a nested event loop inside one that's already running, raising `RuntimeError: Cannot run the event loop while another loop is running`. Both calls are dispatched through `asyncio.to_thread()` instead, running them in a separate thread rather than blocking (or colliding with) the main event loop.
+**Engineering note async/blocking I/O conflict:** PCAP validation (`pyshark`) and flow extraction both perform blocking I/O. Since the FastAPI `/predict` route is `async def`, calling these directly conflicts with the framework's own event loop. `pyshark` attempts to start a nested event loop inside one that's already running, raising `RuntimeError: Cannot run the event loop while another loop is running`. Both calls are dispatched through `asyncio.to_thread()` instead, running them in a separate thread rather than blocking (or colliding with) the main event loop.
 
 ---
 
@@ -49,16 +49,16 @@ Each stage is a standalone module, so any step can be tested, swapped, or re-run
 |---|---|
 | **Algorithm** | Random Forest |
 | **Dataset** | CIC-IDS network flow data |
-| **Classes** | 8 — Benign, Exploits, Fuzzers, Recon, Generic, DoS, Shellcode, Rare_Attack (a merged class combining Analysis, Backdoor, and Worms, which were individually too small to model reliably) |
+| **Classes** | 8: Benign, Exploits, Fuzzers, Recon, Generic, DoS, Shellcode, Rare_Attack (a merged class combining Analysis, Backdoor, and Worms, which were individually too small to model reliably) |
 | **Macro F1** | ~0.618 |
 | **Weighted F1** | ~0.907 |
 | **Preprocessing** | Variance filter → correlation filter → low-signal feature drop → train/test split → SMOTE (train only) → mutual information selection → log transform → RobustScaler |
 
-**Why two F1 numbers, and why macro F1 is the one that matters here:** weighted F1 is dominated by the Benign majority class, so a high weighted F1 can look reassuring while hiding poor performance on rare attack types — exactly the classes a real IDS most needs to catch. Macro F1 weights every class equally regardless of size, so it's the more honest metric for judging performance on an imbalanced, multi-class detection problem. Model selection in this project is based on macro F1 for that reason.
+**Why two F1 numbers, and why macro F1 is the one that matters here:** weighted F1 is dominated by the Benign majority class, so a high weighted F1 can look reassuring while hiding poor performance on rare attack types, exactly the classes a real IDS most needs to catch. Macro F1 weights every class equally regardless of size, so it's the more honest metric for judging performance on an imbalanced, multi-class detection problem. Model selection in this project is based on macro F1 for that reason.
 
 **Why Random Forest:** it matched more complex alternatives (XGBoost, MLP) on both metrics, which indicates the ceiling here is set by the data rather than model capacity — more model complexity wasn't going to buy much more accuracy, so the simpler, more interpretable model was the better choice.
 
-**Feature selection:** the top 20 features by mutual information include several engineered ratio features (`Fwd_Bwd_Bytes_Ratio`, `Init_Win_Ratio`, `Fwd_Bwd_Packet_Ratio`) ranking near the top, which validates the feature engineering approach. Port numbers and protocol type were deliberately never used as features — flow statistics capture behavioral signatures without relying on values an attacker can easily spoof or vary.
+**Feature selection:** the top 20 features by mutual information include several engineered ratio features (`Fwd_Bwd_Bytes_Ratio`, `Init_Win_Ratio`, `Fwd_Bwd_Packet_Ratio`) ranking near the top, which validates the feature engineering approach. Port numbers and protocol type were deliberately never used as features. Flow statistics capture behavioral signatures without relying on values an attacker can easily spoof or vary.
 
 ---
 
@@ -74,9 +74,9 @@ variance filter → correlation filter → low-signal feature drop → train/tes
 **Why this order:**
 
 - **Split before SMOTE.** SMOTE is fit and applied only to the training data. Doing it before the split lets synthetic minority-class samples leak into the test set, which inflates evaluation metrics on classes that are barely represented in the real data.
-- **SMOTE before mutual information.** MI is computed after oversampling so the minority classes have enough signal for MI scores to be meaningful — computing MI on the original, heavily imbalanced data would undervalue features that only separate the rare classes.
-- **MI after the split, not before.** Selecting features using the full dataset's relationship to the label — including the test set — is itself a leakage path, just a subtler one than the SMOTE-into-test-set case. Both are "the same species of leakage" but they get caught (or missed) at different points, so they're treated as separate checks rather than one rule.
-- **SMOTE inside a CV pipeline, not applied once up front.** For cross-validation, SMOTE is wrapped in an `imblearn.pipeline.Pipeline` so synthetic samples are regenerated fresh within each fold rather than being generated once and then split across folds — the latter would let a fold "see" synthetic neighbors derived from data in another fold.
+- **SMOTE before mutual information.** MI is computed after oversampling so the minority classes have enough signal for MI scores to be meaningful. Computing MI on the original, heavily imbalanced data would undervalue features that only separate the rare classes.
+- **MI after the split, not before.** Selecting features using the full dataset's relationship to the label including the test set is itself a leakage path, just a subtler one than the SMOTE-into-test-set case. They overlap but get caught (or missed) at different points, so they're treated as separate checks rather than one rule.
+- **SMOTE inside a CV pipeline, not applied once up front.** For cross-validation, SMOTE is wrapped in an `imblearn.pipeline.Pipeline` so synthetic samples are regenerated fresh within each fold rather than being generated once and then split across folds. The latter would let a fold "see" synthetic neighbors derived from data in another fold.
 - **SMOTE is capped at ~10% of the majority class size.** For classes with very few real samples (like Worms), unrestricted oversampling produces synthetic points that are near-duplicates of a handful of real ones, which manufactures apparent signal rather than reflecting real class structure.
 
 **Model comparison:** Random Forest was evaluated against other tree-based and boosted approaches (Logistic Regression, XGBoost, MLP), and converged to nearly identical performance across the tree-based/boosted models — which is itself informative. It suggests the performance ceiling here is set by the data (flow-level snapshots, class imbalance, limited samples for rare attack types) rather than by model capacity. Throwing more model complexity at the problem past this point has diminishing returns, so the simpler model was chosen. (Logistic Regression significantly underperformed the others and is not treated as a meaningful baseline.)
@@ -89,7 +89,7 @@ A few of the diagnostic plots produced during feature analysis:
 
 - **Mutual information ranking** — which flow features carry the most signal for classification
 - **Class mean heatmap** — normalized feature values by attack class, showing which classes are separable and which overlap
-- **TCP flag composition** — flag counts by class, useful for spotting SYN-flood / RST-burst style signatures
+- **TCP flag composition** — flag counts by class, useful for spotting SYN-flood/RST-burst style signatures
 - **Flow duration / inter-arrival time distributions** — long-tailed, log-transformed before modeling
 - **Packets/s vs bytes/s scatter** — separates high-volume flood traffic from low-and-slow attack patterns
 
@@ -112,17 +112,17 @@ Each scored flow is bucketed into a tier based on `attack_score` (P(not benign))
 ```
 ├── api/
 │   └── main.py              # FastAPI layer: /predict, /predict/flows, /live/start,
-│                             #   /live/stop, /live/status, /healthz — all prediction
-│                             #   endpoints auto-ingest results into Elasticsearch
+│                             # /live/stop, /live/status, /healthz — all prediction
+│                             # endpoints auto-ingest results into Elasticsearch
 ├── pipeline/
 │   ├── pcap_handler.py       # validates PCAPs, writes to a stable temp path (pyshark)
 │   ├── feature_extraction.py # runs pip cicflowmeter, renames columns, adds
-│   │                         #   engineered ratio features
+│   │                         # engineered ratio features
 │   ├── cleaning.py           # aligns extracted features to the trained schema
 │   └── predict.py            # loads model/scaler/label map, scores flows, assigns tiers
 ├── dashboard/
 │   └── app.py                # Streamlit operator console — upload a PCAP or trigger
-│                              #   live capture, see results for that run
+│                              # live capture, see results for that run
 ├── artifacts/
 │   ├── model.pkl              # trained Random Forest model
 │   ├── features.json          # ordered feature list the model expects
@@ -176,7 +176,7 @@ uvicorn api.main:app --reload --port 8000
 Open `http://localhost:8000/docs` for the interactive Swagger UI. `GET /healthz` first to confirm the model loaded, then `POST /predict` with a `.pcap` file, or `POST /predict/flows` with a CSV of pre-extracted features.
 
 **5. View results in Kibana**
-Open `http://localhost:5601`. If it's the first time, create a data view (Stack Management → Data Views) pointed at `ids-alerts*`, with **`timestamp`** selected as the time field (not the auto-suggested `@timestamp` — the app writes to `timestamp` specifically).
+Open `http://localhost:5601`. If it's the first time, create a data view (Stack Management → Data Views) pointed at `ids-alerts*`, with **`timestamp`** selected as the time field (not the auto-suggested `@timestamp` the app writes to `timestamp` specifically).
 
 **6. (Optional) Streamlit operator console**
 ```bash
@@ -190,10 +190,10 @@ Requires the FastAPI server to already be running. Defaults to `http://localhost
 
 Documented tradeoffs rather than oversights:
 
-- **PCAP flow extraction uses a Python reimplementation, not the original Java CICFlowMeter.** The upstream Java tool (`ahlashkari/CICFlowMeter`) has no pre-built binary — it's a from-source Gradle/Maven build with no published releases. This project instead uses the `hieulw/cicflowmeter` pip package, calling its internals directly (its own CLI has an unrelated argument-order bug, worked around here) and mapping its output columns to the naming convention the model was trained on. Column *names* were verified to match completely; the underlying flow-statistic *computations* may differ slightly from the Java tool's, since neither tool's internals were cross-validated line-for-line.
-- **DoS detection ceiling.** DoS is fundamentally a temporal, cross-flow pattern (many flows in a short window), while the model scores flows independently. Per-flow features can't fully capture this — a windowed aggregation feature would be needed to close the gap.
-- **Rare_Attack class reliability.** The classes merged into `Rare_Attack` (particularly Worms, ~49 real samples) don't have enough data to produce statistically reliable per-class metrics; this is reported honestly rather than papered over with synthetic oversampling.
-- **No concept drift handling.** The dataset reflects a fixed, controlled lab environment; the model isn't retrained against live traffic drift.
-- **Live auto-capture (`/live/start`) requires raw network interface access**, which is a further constraint on running it inside a container — separate from the flow-extraction question above.
-- **AWS ECS deployment is out of scope by design**, not a gap — this project targets a local, demoable deployment.
+- **PCAP flow extraction uses a Python reimplementation, not the original Java CICFlowMeter.** The upstream Java tool (`ahlashkari/CICFlowMeter`) has no pre-built binary. It's a from-source Gradle/Maven build with no published releases. This project instead uses the `hieulw/cicflowmeter` pip package, calling its internals directly (its own CLI has an unrelated argument-order bug, worked around here) and mapping its output columns to the naming convention the model was trained on. Column *names* were verified to match completely; the underlying flow-statistic *computations* may differ slightly from the Java tool's, since neither tool's internals were cross-validated line-for-line.
+- **DoS detection ceiling.** DoS is fundamentally a temporal, cross-flow pattern (many flows in a short window), while the model scores flows independently. Per-flow features can't fully capture this, a windowed aggregation feature would be needed to close the gap.
+- **Rare_Attack class reliability.** The classes merged into `Rare_Attack` (particularly Worms, ~49 real samples) don't have enough data to produce statistically reliable per-class metrics. This is reported honestly rather than papered over with synthetic oversampling.
+- **No concept drift handling.** The dataset reflects a fixed, controlled lab environment. The model isn't retrained against live traffic drift.
+- **Live auto-capture (`/live/start`) requires raw network interface access**, which is a further constraint on running it inside a container, separate from the flow-extraction question above.
+- **AWS ECS deployment is out of scope by design**. This is not a gap. this project targets a local, demo-able deployment.
 
